@@ -208,16 +208,26 @@ function detectCustomAndBuiltinGesture(results) {
   return "NONE";
 }
 
+// Ikon SVG gaya iOS (stroke tipis, tanpa emoji) agar tampil sama di semua perangkat
+const svgIcon = (inner) => `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+const ICONS = {
+  HAND: svgIcon('<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>'),
+  HEART: svgIcon('<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>'),
+  METAL: svgIcon('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>'),
+  THUMB_DOWN: svgIcon('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H6.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/>'),
+  THUMB_UP: svgIcon('<path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3z"/><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>')
+};
+
 function updateBadgeUI(effect) {
   const map = {
-    NONE: { icon: "✋", label: "Tunjukkan Gestur Tangan", active: false },
-    HEART: { icon: "🫶", label: "Love: Buih-buih Hati", active: true },
-    METAL: { icon: "🤘", label: "Metal: Mode Diskotik", active: true },
-    THUMB_DOWN: { icon: "👎", label: "Jempol Bawah: Hujan", active: true },
-    THUMB_UP: { icon: "👍", label: "Jempol Atas: Kembang Api", active: true }
+    NONE: { icon: ICONS.HAND, label: "Tunjukkan Gestur Tangan", active: false },
+    HEART: { icon: ICONS.HEART, label: "Love: Buih-buih Hati", active: true },
+    METAL: { icon: ICONS.METAL, label: "Metal: Mode Diskotik", active: true },
+    THUMB_DOWN: { icon: ICONS.THUMB_DOWN, label: "Jempol Bawah: Hujan", active: true },
+    THUMB_UP: { icon: ICONS.THUMB_UP, label: "Jempol Atas: Kembang Api", active: true }
   };
   const info = map[effect] || map.NONE;
-  gestureIcon.textContent = info.icon;
+  gestureIcon.innerHTML = info.icon;
   gestureLabel.textContent = info.label;
   gestureBadge.classList.toggle("active", info.active);
 }

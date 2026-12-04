@@ -307,3 +307,39 @@ body {
   height: 26px;
   border-radius: 6px;
 }
+
+/* Ikon SVG (gaya iOS: stroke tipis, tanpa emoji) */
+.svg-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+#gestureIcon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.gesture-guide li span {
+  display: inline-flex;
+  align-items: center;
+}
+
+.chip-btn,
+.audio-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.chip-btn .svg-icon,
+.audio-upload-btn .svg-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.icon-btn .svg-icon {
+  width: 18px;
+  height: 18px;
+}
