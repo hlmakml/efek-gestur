@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Efek Gestur Kamera - Lintas Perangkat (Android, iOS & PC)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-wrapper">
+    <!-- Stage Kamera 9:16 -->
+    <div class="camera-stage" id="cameraStage">
+      <video id="webcam" autoplay playsinline muted></video>
+      <canvas id="outputCanvas"></canvas>
+
+      <!-- Header Status -->
+      <div class="top-bar">
+        <div class="status-pill" id="statusPill">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">Memuat AI Gestur...</span>
+        </div>
+        <button class="icon-btn" id="switchCamBtn" title="Ganti Kamera Depan/Belakang">
+          🔄
+        </button>
+      </div>
+
+      <!-- Indikator Gestur Aktif -->
+      <div class="gesture-badge" id="gestureBadge">
+        <span id="gestureIcon">✋</span>
+        <span id="gestureLabel">Tunjukkan Gestur Tangan</span>
+      </div>
+
+      <!-- Overlay Start Kamera (Diperlukan oleh Safari iOS & Chrome Android) -->
+      <div class="start-overlay" id="startOverlay">
+        <div class="start-card">
+          <h1>Efek Gestur Kamera</h1>
+          <p>Gunakan gestur tangan untuk memicu efek secara real-time di semua perangkat:</p>
+          <ul class="gesture-guide">
+            <li><span>🫶 / 🫰</span> <strong>Love</strong> &rarr; Buih-buih Hati</li>
+            <li><span>🤘</span> <strong>Metal</strong> &rarr; Background Diskotik</li>
+            <li><span>👎</span> <strong>Jempol Bawah</strong> &rarr; Hujan Mendung</li>
+            <li><span>👍</span> <strong>Jempol Atas</strong> &rarr; Kembang Api</li>
+          </ul>
+          <button id="startBtn" class="primary-btn" disabled>Menyiapkan Model AI...</button>
+          <p class="hint-text">Pastikan akses kamera diizinkan &amp; dijalankan melalui HTTPS / Localhost.</p>
+        </div>
+      </div>
+
+      <!-- Kontrol Bawah -->
+      <div class="bottom-controls">
+        <!-- Tombol Uji Manual / Preview -->
+        <div class="manual-triggers" title="Klik untuk menguji efek secara manual">
+          <button class="chip-btn" data-effect="HEART">🫶 Love</button>
+          <button class="chip-btn" data-effect="METAL">🤘 Metal</button>
+          <button class="chip-btn" data-effect="THUMB_DOWN">👎 Hujan</button>
+          <button class="chip-btn" data-effect="THUMB_UP">👍 Kembang Api</button>
+        </div>
+
+        <!-- Baris Rekam & Audio -->
+        <div class="action-row">
+          <label class="audio-upload-btn" title="Pilih file lagu MP3 untuk backsound rekaman">
+            🎵 <span id="audioFileName">Pilih Lagu</span>
+            <input type="file" id="audioInput" accept="audio/*" hidden />
+          </label>
+
+          <button id="recordBtn" class="record-btn" title="Rekam Video Efek">
+            <span class="rec-inner"></span>
+          </button>
+
+          <button id="clearEffectBtn" class="secondary-btn" title="Matikan Efek Manual">
+            Auto AI
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <audio id="bgAudio" loop></audio>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
