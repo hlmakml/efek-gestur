@@ -7,7 +7,7 @@ import {
 // Elemen DOM
 const video = document.getElementById("webcam");
 const canvas = document.getElementById("outputCanvas");
-const ctx = canvas.getContext("2d");
+const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
 
 const startOverlay = document.getElementById("startOverlay");
 const startBtn = document.getElementById("startBtn");
@@ -32,6 +32,11 @@ let imageSegmenter = null;
 let facingMode = "user"; // "user" = kamera depan, "environment" = kamera belakang
 let currentStream = null;
 let lastVideoTime = -1;
+let frameIndex = 0; // untuk membatasi deteksi gestur tiap 2 frame
+let lastGestureResults = null;
+let lastSegMask = null;
+let segFrameIndex = 0; // untuk membatasi segmentasi tiap 2 frame
+let maskImgData = null; // ImageData mask yang dipakai ulang
 
 let activeEffect = "NONE"; // NONE | HEART | METAL | THUMB_DOWN | THUMB_UP
 let manualOverride = false;
@@ -41,7 +46,7 @@ const HOLD_THRESHOLD = 4; // Stabilisasi agar efek tidak berkedip
 
 // Canvas tambahan untuk segmentasi background diskotik
 const personCanvas = document.createElement("canvas");
-const personCtx = personCanvas.getContext("2d");
+const personCtx = personCanvas.getContext("2d", { alpha: false, desynchronized: true });
 const maskCanvas = document.createElement("canvas");
 const maskCtx = maskCanvas.getContext("2d");
 
@@ -109,11 +114,17 @@ async function startCamera() {
   }
 
   try {
+    // Minta frame LANDSCAPE sesuai sensor kamera (bukan portrait 720x1280).
+    // Meminta portrait membuat browser memotong (crop) tengah sensor -> kamera
+    // terlihat sangat zoom. Landscape + object-fit: contain menampilkan
+    // seluruh bidang pandang seperti aplikasi kamera biasa.
+    // Resolusi juga diturunkan ke 640x360 agar deteksi AI lebih ringan.
     currentStream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode,
-        width: { ideal: 720 },
-        height: { ideal: 1280 }
+        width: { ideal: 640 },
+        height: { ideal: 360 },
+        aspectRatio: { ideal: 16 / 9 }
       },
       audio: false
     });
@@ -121,8 +132,8 @@ async function startCamera() {
     video.srcObject = currentStream;
     await video.play();
 
-    canvas.width = video.videoWidth || 720;
-    canvas.height = video.videoHeight || 1280;
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 360;
     personCanvas.width = canvas.width;
     personCanvas.height = canvas.height;
     maskCanvas.width = canvas.width;
@@ -261,7 +272,7 @@ function drawDiscoBackground(w, h) {
 }
 
 function spawnAndDrawHearts(w, h) {
-  if (heartBubbles.length < 42 && Math.random() < 0.55) {
+  if (heartBubbles.length < 28 && Math.random() < 0.45) {
     heartBubbles.push({
       x: Math.random() * w,
       y: h + 30,
@@ -334,7 +345,7 @@ function spawnAndDrawRain(w, h) {
     lightningAlpha -= 0.06;
   }
 
-  while (rainDrops.length < 130) {
+  while (rainDrops.length < 90) {
     rainDrops.push({
       x: Math.random() * (w + 100),
       y: Math.random() * h,
@@ -382,7 +393,7 @@ function spawnAndDrawFireworks(w, h) {
 
     if (fw.y <= fw.targetY) {
       // Meledak menjadi partikel
-      const count = 48;
+      const count = 36;
       for (let p = 0; p < count; p++) {
         const angle = (Math.PI * 2 * p) / count + Math.random() * 0.15;
         const speed = 1.5 + Math.random() * 5.2;
@@ -431,21 +442,28 @@ function renderLoop() {
 
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
+    frameIndex++;
 
-    // Deteksi Gestur jika tidak sedang mode kunci manual
+    // Deteksi Gestur jika tidak sedang mode kunci manual.
+    // Dijalankan tiap 2 frame saja (hasil terakhir dipakai ulang) agar
+    // model AI tidak membebani HP dan video tidak patah-patah.
     if (!manualOverride && gestureRecognizer) {
-      const results = gestureRecognizer.recognizeForVideo(video, now);
-      const detected = detectCustomAndBuiltinGesture(results);
+      if (frameIndex % 2 === 0) {
+        lastGestureResults = gestureRecognizer.recognizeForVideo(video, now);
+      }
+      if (lastGestureResults) {
+        const detected = detectCustomAndBuiltinGesture(lastGestureResults);
 
-      if (detected === candidateEffect) {
-        holdCounter++;
-        if (holdCounter >= HOLD_THRESHOLD && activeEffect !== detected) {
-          activeEffect = detected;
-          updateBadgeUI(activeEffect);
+        if (detected === candidateEffect) {
+          holdCounter++;
+          if (holdCounter >= HOLD_THRESHOLD && activeEffect !== detected) {
+            activeEffect = detected;
+            updateBadgeUI(activeEffect);
+          }
+        } else {
+          candidateEffect = detected;
+          holdCounter = 0;
         }
-      } else {
-        candidateEffect = detected;
-        holdCounter = 0;
       }
     }
 
@@ -456,10 +474,17 @@ function renderLoop() {
       ctx.scale(-1, 1);
     }
 
-    // Jika efek METAL aktif & segmenter tersedia, ganti background menjadi diskotik
+    // Jika efek METAL aktif & segmenter tersedia, ganti background menjadi diskotik.
+    // Segmentasi dijalankan tiap 2 frame dan mask terakhir dipakai ulang.
+    // Cutout orang memakai compositing 'destination-in' (tanpa getImageData
+    // per frame yang berat) agar tidak patah-patah.
     if (activeEffect === "METAL" && imageSegmenter) {
-      const segResult = imageSegmenter.segmentForVideo(video, now);
-      const mask = segResult.categoryMask;
+      segFrameIndex++;
+      if (segFrameIndex % 2 === 0) {
+        const segResult = imageSegmenter.segmentForVideo(video, now);
+        lastSegMask = segResult.categoryMask;
+      }
+      const mask = lastSegMask;
 
       if (mask) {
         // Gambar background diskotik pada koordinat normal
@@ -476,18 +501,22 @@ function renderLoop() {
         personCtx.drawImage(video, 0, 0, w, h);
         personCtx.restore();
 
-        // Terapkan mask kategori (0 = person pada selfie_segmenter)
+        // Bangun mask ke maskCanvas (0 = orang pada selfie_segmenter)
         const maskData = mask.getAsUint8Array();
-        const imgData = personCtx.getImageData(0, 0, w, h);
-        const pixels = imgData.data;
-
-        for (let i = 0; i < maskData.length; i++) {
-          // Pada selfie_segmenter: 0 adalah orang, >0 adalah background
-          if (maskData[i] !== 0) {
-            pixels[i * 4 + 3] = 0;
-          }
+        if (!maskImgData || maskImgData.width !== w || maskImgData.height !== h) {
+          maskImgData = maskCtx.createImageData(w, h);
         }
-        personCtx.putImageData(imgData, 0, 0);
+        const d = maskImgData.data;
+        for (let i = 0; i < maskData.length; i++) {
+          d[i * 4 + 3] = maskData[i] === 0 ? 255 : 0;
+        }
+        maskCtx.putImageData(maskImgData, 0, 0);
+
+        // Potong personCanvas mengikuti mask, lalu gambar ke canvas utama
+        personCtx.save();
+        personCtx.globalCompositeOperation = "destination-in";
+        personCtx.drawImage(maskCanvas, 0, 0);
+        personCtx.restore();
         ctx.drawImage(personCanvas, 0, 0, w, h);
       } else {
         ctx.drawImage(video, 0, 0, w, h);
