@@ -32,23 +32,66 @@ let imageSegmenter = null;
 let facingMode = "user"; // "user" = kamera depan, "environment" = kamera belakang
 let currentStream = null;
 let lastVideoTime = -1;
-let frameIndex = 0; // untuk membatasi deteksi gestur tiap 2 frame
-let lastGestureResults = null;
 let lastSegMask = null;
-let segFrameIndex = 0; // untuk membatasi segmentasi tiap 2 frame
 let maskImgData = null; // ImageData mask yang dipakai ulang
 
 let activeEffect = "NONE"; // NONE | HEART | METAL | THUMB_DOWN | THUMB_UP
 let manualOverride = false;
-let holdCounter = 0;
 let candidateEffect = "NONE";
-const HOLD_THRESHOLD = 4; // Stabilisasi agar efek tidak berkedip
+let candidateSince = 0; // waktu kandidat gestur pertama kali terlihat
+let lastInferTime = 0; // throttle deteksi gestur (ms)
+let lastSegTime = 0; // throttle segmentasi (ms)
+const INFER_INTERVAL = 150; // deteksi gestur tiap 150ms sudah cukup
+const SEG_INTERVAL = 200; // segmentasi tiap 200ms sudah cukup
+const HOLD_MS = 150; // gestur harus stabil 150ms agar efek tidak berkedip
 
 // Canvas tambahan untuk segmentasi background diskotik
 const personCanvas = document.createElement("canvas");
 const personCtx = personCanvas.getContext("2d", { alpha: false, desynchronized: true });
 const maskCanvas = document.createElement("canvas");
 const maskCtx = maskCanvas.getContext("2d");
+
+// Kanvas kecil untuk AI (320x180): deteksi gestur & segmentasi diproses di
+// resolusi rendah (4x lebih sedikit piksel) sementara tampilan tetap 640x360
+const aiCanvas = document.createElement("canvas");
+aiCanvas.width = 320;
+aiCanvas.height = 180;
+const aiCtx = aiCanvas.getContext("2d", { alpha: false, desynchronized: true });
+
+// Kanvas kecil untuk background diskotik (dirender kecil lalu diperbesar)
+const discoCanvas = document.createElement("canvas");
+discoCanvas.width = 320;
+discoCanvas.height = 180;
+const discoCtx = discoCanvas.getContext("2d", { alpha: false });
+
+// Sprite hati yang digambar sekali di awal (bukan gradient+path tiap frame)
+function makeHeartSprite(hue) {
+  const c = document.createElement("canvas");
+  c.width = 72;
+  c.height = 52;
+  const g = c.getContext("2d");
+  g.translate(36, 18);
+  g.beginPath();
+  g.moveTo(0, 8);
+  g.bezierCurveTo(-18, -10, -32, 10, 0, 28);
+  g.bezierCurveTo(32, 10, 18, -10, 0, 8);
+  g.closePath();
+  const grad = g.createRadialGradient(-5, 2, 2, 0, 10, 26);
+  grad.addColorStop(0, `hsla(${hue}, 100%, 88%, 0.78)`);
+  grad.addColorStop(0.65, `hsla(${hue}, 95%, 62%, 0.42)`);
+  grad.addColorStop(1, `hsla(${hue}, 100%, 55%, 0.85)`);
+  g.fillStyle = grad;
+  g.fill();
+  g.lineWidth = 1.6;
+  g.strokeStyle = "rgba(255, 255, 255, 0.75)";
+  g.stroke();
+  g.beginPath();
+  g.arc(-8, 4, 3, 0, Math.PI * 2);
+  g.fillStyle = "rgba(255, 255, 255, 0.85)";
+  g.fill();
+  return c;
+}
+const heartSprites = [makeHeartSprite(330), makeHeartSprite(350), makeHeartSprite(5)];
 
 // Pool Partikel Efek
 let heartBubbles = [];
@@ -65,18 +108,35 @@ async function initModels() {
       "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
     );
 
-    gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath:
-          "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
-        delegate: "GPU"
-      },
-      runningMode: "VIDEO",
-      numHands: 2,
-      minHandDetectionConfidence: 0.55,
-      minHandPresenceConfidence: 0.55,
-      minTrackingConfidence: 0.55
-    });
+    // Coba GPU dulu; kalau gagal di HP tertentu, jatuh ke CPU
+    try {
+      gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 2,
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55
+      });
+    } catch (gpuErr) {
+      console.warn("GPU delegate gagal, memakai CPU:", gpuErr);
+      gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+          delegate: "CPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 2,
+        minHandDetectionConfidence: 0.55,
+        minHandPresenceConfidence: 0.55,
+        minTrackingConfidence: 0.55
+      });
+    }
 
     // Opsional: Selfie Segmenter untuk mengubah background saat gestur Metal
     try {
@@ -213,7 +273,7 @@ const svgIcon = (inner) => `<svg class="svg-icon" viewBox="0 0 24 24" fill="none
 const ICONS = {
   HAND: svgIcon('<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>'),
   HEART: svgIcon('<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>'),
-  METAL: svgIcon('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>'),
+  METAL: svgIcon('<path d="M7 21V8Q7 4.5 8.25 4.5Q9.5 4.5 9.5 8v2.5Q12 12.5 14.5 10.5V8Q14.5 6 15.75 6Q17 6 17 8v13H7Z"/><path d="M7.5 17Q12 14 16.5 12.5"/>'),
   THUMB_DOWN: svgIcon('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H6.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/>'),
   THUMB_UP: svgIcon('<path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3z"/><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>')
 };
@@ -234,62 +294,70 @@ function updateBadgeUI(effect) {
 
 // 4. Renderer Efek Visual
 function drawDiscoBackground(w, h) {
+  // Render di kanvas kecil 320x180 lalu diperbesar: gradient & beam
+  // full-screen tiap frame di resolusi penuh adalah sumber lag utama.
+  const dw = discoCanvas.width;
+  const dh = discoCanvas.height;
+  const g = discoCtx;
   discoPhase += 0.06;
   const hue1 = (discoPhase * 45) % 360;
   const hue2 = (hue1 + 140) % 360;
 
   // Latar gelap berdenyut
-  const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.25, 20, w * 0.5, h * 0.5, h * 0.8);
+  const bgGrad = g.createRadialGradient(dw * 0.5, dh * 0.25, 10, dw * 0.5, dh * 0.5, dh * 0.8);
   bgGrad.addColorStop(0, `hsla(${hue1}, 85%, 28%, 0.95)`);
   bgGrad.addColorStop(0.55, `hsla(${hue2}, 80%, 14%, 0.96)`);
   bgGrad.addColorStop(1, "rgba(7, 8, 18, 0.98)");
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, w, h);
+  g.fillStyle = bgGrad;
+  g.fillRect(0, 0, dw, dh);
 
   // Sorotan Laser Diskotik dari Atas
-  ctx.save();
-  ctx.globalCompositeOperation = "screen";
+  g.save();
+  g.globalCompositeOperation = "screen";
   for (let i = 0; i < 5; i++) {
     const angle = Math.sin(discoPhase + i * 1.3) * 0.65;
     const beamHue = (hue1 + i * 65) % 360;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.5, 0);
-    ctx.lineTo(w * 0.5 + Math.tan(angle - 0.14) * h, h);
-    ctx.lineTo(w * 0.5 + Math.tan(angle + 0.14) * h, h);
-    ctx.closePath();
-    ctx.fillStyle = `hsla(${beamHue}, 100%, 60%, 0.24)`;
-    ctx.fill();
+    g.beginPath();
+    g.moveTo(dw * 0.5, 0);
+    g.lineTo(dw * 0.5 + Math.tan(angle - 0.14) * dh, dh);
+    g.lineTo(dw * 0.5 + Math.tan(angle + 0.14) * dh, dh);
+    g.closePath();
+    g.fillStyle = `hsla(${beamHue}, 100%, 60%, 0.24)`;
+    g.fill();
   }
 
   // Bola Disko di Atas Tengah
-  const ballY = h * 0.11;
-  const ballR = Math.min(w, h) * 0.065;
-  ctx.beginPath();
-  ctx.arc(w * 0.5, ballY, ballR, 0, Math.PI * 2);
-  ctx.fillStyle = "#e2e8f0";
-  ctx.fill();
+  const ballY = dh * 0.11;
+  const ballR = Math.min(dw, dh) * 0.065;
+  g.beginPath();
+  g.arc(dw * 0.5, ballY, ballR, 0, Math.PI * 2);
+  g.fillStyle = "#e2e8f0";
+  g.fill();
 
   // Kilau partikel lantai dansa
   for (let i = 0; i < 18; i++) {
-    const sx = ((Math.sin(discoPhase * 0.7 + i * 2.1) + 1) * 0.5) * w;
-    const sy = ((Math.cos(discoPhase * 0.5 + i * 1.7) + 1) * 0.5) * h;
-    ctx.beginPath();
-    ctx.arc(sx, sy, 3 + (i % 4), 0, Math.PI * 2);
-    ctx.fillStyle = `hsla(${(hue1 + i * 20) % 360}, 100%, 75%, 0.65)`;
-    ctx.fill();
+    const sx = ((Math.sin(discoPhase * 0.7 + i * 2.1) + 1) * 0.5) * dw;
+    const sy = ((Math.cos(discoPhase * 0.5 + i * 1.7) + 1) * 0.5) * dh;
+    g.beginPath();
+    g.arc(sx, sy, 3 + (i % 4), 0, Math.PI * 2);
+    g.fillStyle = `hsla(${(hue1 + i * 20) % 360}, 100%, 75%, 0.65)`;
+    g.fill();
   }
-  ctx.restore();
+  g.restore();
+
+  // Perbesar ke kanvas utama (dipercepat GPU, sedikit blur tidak masalah)
+  ctx.drawImage(discoCanvas, 0, 0, w, h);
 }
 
 function spawnAndDrawHearts(w, h) {
-  if (heartBubbles.length < 28 && Math.random() < 0.45) {
+  if (heartBubbles.length < 24 && Math.random() < 0.4) {
     heartBubbles.push({
       x: Math.random() * w,
       y: h + 30,
       size: 16 + Math.random() * 26,
       speedY: 1.8 + Math.random() * 2.6,
       wobbleOffset: Math.random() * Math.PI * 2,
-      hue: 330 + Math.random() * 35
+      sprite: Math.floor(Math.random() * heartSprites.length)
     });
   }
 
@@ -299,45 +367,15 @@ function spawnAndDrawHearts(w, h) {
     b.wobbleOffset += 0.04;
     const drawX = b.x + Math.sin(b.wobbleOffset) * 18;
 
-    drawHeartShape(drawX, b.y, b.size, b.hue);
+    // Gambar sprite yang sudah jadi (jauh lebih ringan dari gradient+path)
+    const dw = b.size * 2.1;
+    const dh = dw * (52 / 72);
+    ctx.drawImage(heartSprites[b.sprite], drawX - dw / 2, b.y - dh / 2, dw, dh);
 
     if (b.y < -50) {
       heartBubbles.splice(i, 1);
     }
   }
-}
-
-function drawHeartShape(x, y, size, hue) {
-  ctx.save();
-  ctx.translate(x, y);
-  const s = size / 30;
-  ctx.scale(s, s);
-
-  ctx.beginPath();
-  ctx.moveTo(0, 8);
-  ctx.bezierCurveTo(-18, -10, -32, 10, 0, 28);
-  ctx.bezierCurveTo(32, 10, 18, -10, 0, 8);
-  ctx.closePath();
-
-  // Buih transparan + tepi bercahaya
-  const grad = ctx.createRadialGradient(-5, 2, 2, 0, 10, 26);
-  grad.addColorStop(0, `hsla(${hue}, 100%, 88%, 0.78)`);
-  grad.addColorStop(0.65, `hsla(${hue}, 95%, 62%, 0.42)`);
-  grad.addColorStop(1, `hsla(${hue}, 100%, 55%, 0.85)`);
-
-  ctx.fillStyle = grad;
-  ctx.fill();
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
-  ctx.stroke();
-
-  // Kilau gelembung
-  ctx.beginPath();
-  ctx.arc(-8, 4, 3, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
-  ctx.fill();
-
-  ctx.restore();
 }
 
 function spawnAndDrawRain(w, h) {
@@ -355,7 +393,7 @@ function spawnAndDrawRain(w, h) {
     lightningAlpha -= 0.06;
   }
 
-  while (rainDrops.length < 90) {
+  while (rainDrops.length < 70) {
     rainDrops.push({
       x: Math.random() * (w + 100),
       y: Math.random() * h,
@@ -402,9 +440,9 @@ function spawnAndDrawFireworks(w, h) {
     ctx.fill();
 
     if (fw.y <= fw.targetY) {
-      // Meledak menjadi partikel
-      const count = 36;
-      for (let p = 0; p < count; p++) {
+      // Meledak menjadi partikel (dibatasi total 160 agar tidak berat)
+      const count = 30;
+      for (let p = 0; p < count && fireParticles.length < 160; p++) {
         const angle = (Math.PI * 2 * p) / count + Math.random() * 0.15;
         const speed = 1.5 + Math.random() * 5.2;
         fireParticles.push({
@@ -452,28 +490,24 @@ function renderLoop() {
 
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
-    frameIndex++;
 
-    // Deteksi Gestur jika tidak sedang mode kunci manual.
-    // Dijalankan tiap 2 frame saja (hasil terakhir dipakai ulang) agar
-    // model AI tidak membebani HP dan video tidak patah-patah.
-    if (!manualOverride && gestureRecognizer) {
-      if (frameIndex % 2 === 0) {
-        lastGestureResults = gestureRecognizer.recognizeForVideo(video, now);
-      }
-      if (lastGestureResults) {
-        const detected = detectCustomAndBuiltinGesture(lastGestureResults);
+    // Deteksi gestur terpisah dari render: AI jalan tiap 150ms di kanvas
+    // kecil 320x180 (4x lebih ringan), sementara video tetap dirender
+    // tiap frame supaya gerakan terlihat mulus.
+    if (!manualOverride && gestureRecognizer && now - lastInferTime >= INFER_INTERVAL) {
+      lastInferTime = now;
+      aiCtx.drawImage(video, 0, 0, aiCanvas.width, aiCanvas.height);
+      const results = gestureRecognizer.recognizeForVideo(aiCanvas, now);
+      const detected = detectCustomAndBuiltinGesture(results);
 
-        if (detected === candidateEffect) {
-          holdCounter++;
-          if (holdCounter >= HOLD_THRESHOLD && activeEffect !== detected) {
-            activeEffect = detected;
-            updateBadgeUI(activeEffect);
-          }
-        } else {
-          candidateEffect = detected;
-          holdCounter = 0;
+      if (detected === candidateEffect) {
+        if (now - candidateSince >= HOLD_MS && activeEffect !== detected) {
+          activeEffect = detected;
+          updateBadgeUI(activeEffect);
         }
+      } else {
+        candidateEffect = detected;
+        candidateSince = now;
       }
     }
 
@@ -485,13 +519,14 @@ function renderLoop() {
     }
 
     // Jika efek METAL aktif & segmenter tersedia, ganti background menjadi diskotik.
-    // Segmentasi dijalankan tiap 2 frame dan mask terakhir dipakai ulang.
-    // Cutout orang memakai compositing 'destination-in' (tanpa getImageData
-    // per frame yang berat) agar tidak patah-patah.
+    // Segmentasi jalan tiap 200ms di kanvas kecil 320x180 dan mask terakhir
+    // dipakai ulang. Cutout orang memakai compositing 'destination-in'
+    // (tanpa getImageData per frame yang berat) agar tidak patah-patah.
     if (activeEffect === "METAL" && imageSegmenter) {
-      segFrameIndex++;
-      if (segFrameIndex % 2 === 0) {
-        const segResult = imageSegmenter.segmentForVideo(video, now);
+      if (now - lastSegTime >= SEG_INTERVAL) {
+        lastSegTime = now;
+        aiCtx.drawImage(video, 0, 0, aiCanvas.width, aiCanvas.height);
+        const segResult = imageSegmenter.segmentForVideo(aiCanvas, now);
         lastSegMask = segResult.categoryMask;
       }
       const mask = lastSegMask;
@@ -511,10 +546,17 @@ function renderLoop() {
         personCtx.drawImage(video, 0, 0, w, h);
         personCtx.restore();
 
-        // Bangun mask ke maskCanvas (0 = orang pada selfie_segmenter)
+        // Bangun mask ke maskCanvas (0 = orang pada selfie_segmenter).
+        // Mask kini 320x180 (4x lebih sedikit piksel) lalu diperbesar.
         const maskData = mask.getAsUint8Array();
-        if (!maskImgData || maskImgData.width !== w || maskImgData.height !== h) {
-          maskImgData = maskCtx.createImageData(w, h);
+        const mw = mask.width || aiCanvas.width;
+        const mh = mask.height || aiCanvas.height;
+        if (maskCanvas.width !== mw || maskCanvas.height !== mh) {
+          maskCanvas.width = mw;
+          maskCanvas.height = mh;
+        }
+        if (!maskImgData || maskImgData.width !== mw || maskImgData.height !== mh) {
+          maskImgData = maskCtx.createImageData(mw, mh);
         }
         const d = maskImgData.data;
         for (let i = 0; i < maskData.length; i++) {
@@ -525,7 +567,7 @@ function renderLoop() {
         // Potong personCanvas mengikuti mask, lalu gambar ke canvas utama
         personCtx.save();
         personCtx.globalCompositeOperation = "destination-in";
-        personCtx.drawImage(maskCanvas, 0, 0);
+        personCtx.drawImage(maskCanvas, 0, 0, w, h);
         personCtx.restore();
         ctx.drawImage(personCanvas, 0, 0, w, h);
       } else {
