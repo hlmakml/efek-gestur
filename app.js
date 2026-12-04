@@ -1,8 +1,5 @@
-import {
-  FilesetResolver,
-  GestureRecognizer,
-  ImageSegmenter
-} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+// MediaPipe dimuat dinamis di initModels() agar aplikasi tetap jalan
+// dalam mode manual kalau CDN/model AI tidak terjangkau.
 
 // Elemen DOM
 const video = document.getElementById("webcam");
@@ -104,13 +101,16 @@ let discoPhase = 0;
 // 1. Inisialisasi Model MediaPipe (Gesture Recognizer + Selfie Segmenter)
 async function initModels() {
   try {
-    const vision = await FilesetResolver.forVisionTasks(
+    // Import dinamis: kalau CDN tidak terjangkau, modul tetap jalan dan
+    // aplikasi jatuh ke mode manual (bukan halaman mati total)
+    const visionLib = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14");
+    const vision = await visionLib.FilesetResolver.forVisionTasks(
       "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
     );
 
     // Coba GPU dulu; kalau gagal di HP tertentu, jatuh ke CPU
     try {
-      gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
+      gestureRecognizer = await visionLib.GestureRecognizer.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath:
             "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
@@ -124,7 +124,7 @@ async function initModels() {
       });
     } catch (gpuErr) {
       console.warn("GPU delegate gagal, memakai CPU:", gpuErr);
-      gestureRecognizer = await GestureRecognizer.createFromOptions(vision, {
+      gestureRecognizer = await visionLib.GestureRecognizer.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath:
             "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
@@ -140,7 +140,7 @@ async function initModels() {
 
     // Opsional: Selfie Segmenter untuk mengubah background saat gestur Metal
     try {
-      imageSegmenter = await ImageSegmenter.createFromOptions(vision, {
+      imageSegmenter = await visionLib.ImageSegmenter.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath:
             "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite",
@@ -160,10 +160,15 @@ async function initModels() {
     startBtn.textContent = "Mulai Kamera";
   } catch (err) {
     console.error(err);
-    statusText.textContent = "Gagal memuat model AI";
-    startBtn.textContent = "Muat Ulang Halaman";
+    // AI gagal dimuat (CDN/model tidak terjangkau): aplikasi tetap jalan
+    // dalam mode manual. Semua efek bisa dipicu lewat tombol; hanya
+    // deteksi gestur otomatis dan ganti background Metal yang nonaktif.
+    gestureRecognizer = null;
+    imageSegmenter = null;
+    statusDot.classList.add("ready");
+    statusText.textContent = "Mode Manual (AI tidak aktif)";
     startBtn.disabled = false;
-    startBtn.onclick = () => location.reload();
+    startBtn.textContent = "Mulai Kamera";
   }
 }
 
@@ -201,6 +206,9 @@ async function startCamera() {
 
     startOverlay.classList.add("hidden");
     statusText.textContent = facingMode === "user" ? "Kamera Depan" : "Kamera Belakang";
+    if (!gestureRecognizer) {
+      gestureLabel.textContent = "Mode Manual — pilih efek di bawah";
+    }
     requestAnimationFrame(renderLoop);
   } catch (err) {
     alert("Tidak dapat mengakses kamera. Pastikan izin kamera aktif dan dibuka via HTTPS/localhost.");
