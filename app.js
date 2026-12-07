@@ -32,7 +32,7 @@ let lastVideoTime = -1;
 let lastSegMask = null;
 let maskImgData = null; // ImageData mask yang dipakai ulang
 
-let activeEffect = "NONE"; // NONE | HEART | METAL | THUMB_DOWN | THUMB_UP
+let activeEffect = "NONE"; // NONE | HEART | METAL | THUMB_DOWN
 let manualOverride = false;
 let candidateEffect = "NONE";
 let candidateSince = 0; // waktu kandidat gestur pertama kali terlihat
@@ -93,8 +93,6 @@ const heartSprites = [makeHeartSprite(330), makeHeartSprite(350), makeHeartSprit
 // Pool Partikel Efek
 let heartBubbles = [];
 let rainDrops = [];
-let fireworks = [];
-let fireParticles = [];
 let lightningAlpha = 0;
 let discoPhase = 0;
 
@@ -264,9 +262,9 @@ function detectCustomAndBuiltinGesture(results) {
       return "METAL";
     }
 
-    // 3. Jempol ke Atas & Jempol ke Bawah
+    // 3. Jempol ke Atas memicu efek Metal (diskotik); Jempol ke Bawah memicu hujan
     if (topCategory === "Thumb_Up") {
-      return "THUMB_UP";
+      return "METAL";
     }
     if (topCategory === "Thumb_Down") {
       return "THUMB_DOWN";
@@ -282,8 +280,7 @@ const ICONS = {
   HAND: svgIcon('<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>'),
   HEART: svgIcon('<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>'),
   METAL: svgIcon('<path d="M7 21V8Q7 4.5 8.25 4.5Q9.5 4.5 9.5 8v2.5Q12 12.5 14.5 10.5V8Q14.5 6 15.75 6Q17 6 17 8v13H7Z"/><path d="M7.5 17Q12 14 16.5 12.5"/>'),
-  THUMB_DOWN: svgIcon('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H6.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/>'),
-  THUMB_UP: svgIcon('<path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3z"/><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>')
+  THUMB_DOWN: svgIcon('<path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H6.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3z"/><path d="M17 2h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/>')
 };
 
 function updateBadgeUI(effect) {
@@ -291,8 +288,7 @@ function updateBadgeUI(effect) {
     NONE: { icon: ICONS.HAND, label: "Tunjukkan Gestur Tangan", active: false },
     HEART: { icon: ICONS.HEART, label: "Love: Buih-buih Hati", active: true },
     METAL: { icon: ICONS.METAL, label: "Metal: Mode Diskotik", active: true },
-    THUMB_DOWN: { icon: ICONS.THUMB_DOWN, label: "Jempol Bawah: Hujan", active: true },
-    THUMB_UP: { icon: ICONS.THUMB_UP, label: "Jempol Atas: Kembang Api", active: true }
+    THUMB_DOWN: { icon: ICONS.THUMB_DOWN, label: "Jempol Bawah: Hujan", active: true }
   };
   const info = map[effect] || map.NONE;
   gestureIcon.innerHTML = info.icon;
@@ -426,70 +422,6 @@ function spawnAndDrawRain(w, h) {
   ctx.stroke();
 }
 
-function spawnAndDrawFireworks(w, h) {
-  if (Math.random() < 0.075 && fireworks.length < 5) {
-    fireworks.push({
-      x: w * (0.2 + Math.random() * 0.6),
-      y: h,
-      targetY: h * (0.16 + Math.random() * 0.34),
-      speedY: 9 + Math.random() * 4,
-      hue: Math.floor(Math.random() * 360)
-    });
-  }
-
-  // Roket naik
-  for (let i = fireworks.length - 1; i >= 0; i--) {
-    const fw = fireworks[i];
-    fw.y -= fw.speedY;
-
-    ctx.beginPath();
-    ctx.arc(fw.x, fw.y, 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = `hsl(${fw.hue}, 100%, 70%)`;
-    ctx.fill();
-
-    if (fw.y <= fw.targetY) {
-      // Meledak menjadi partikel (dibatasi total 160 agar tidak berat)
-      const count = 30;
-      for (let p = 0; p < count && fireParticles.length < 160; p++) {
-        const angle = (Math.PI * 2 * p) / count + Math.random() * 0.15;
-        const speed = 1.5 + Math.random() * 5.2;
-        fireParticles.push({
-          x: fw.x,
-          y: fw.y,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed,
-          alpha: 1,
-          hue: (fw.hue + Math.random() * 40) % 360
-        });
-      }
-      fireworks.splice(i, 1);
-    }
-  }
-
-  // Percikan ledakan
-  ctx.save();
-  ctx.globalCompositeOperation = "screen";
-  for (let i = fireParticles.length - 1; i >= 0; i--) {
-    const pt = fireParticles[i];
-    pt.x += pt.vx;
-    pt.y += pt.vy;
-    pt.vy += 0.08; // Gravitasi
-    pt.vx *= 0.98;
-    pt.alpha -= 0.022;
-
-    if (pt.alpha <= 0) {
-      fireParticles.splice(i, 1);
-      continue;
-    }
-
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
-    ctx.fillStyle = `hsla(${pt.hue}, 100%, 65%, ${pt.alpha})`;
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
 // 5. Loop Render Utama
 function renderLoop() {
   const w = canvas.width;
@@ -597,8 +529,6 @@ function renderLoop() {
       ctx.restore();
     } else if (activeEffect === "THUMB_DOWN") {
       spawnAndDrawRain(w, h);
-    } else if (activeEffect === "THUMB_UP") {
-      spawnAndDrawFireworks(w, h);
     }
   }
 
