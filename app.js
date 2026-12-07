@@ -93,6 +93,8 @@ const heartSprites = [makeHeartSprite(330), makeHeartSprite(350), makeHeartSprit
 // Pool Partikel Efek
 let heartBubbles = [];
 let rainDrops = [];
+let fireworks = [];
+let fireParticles = [];
 let lightningAlpha = 0;
 let discoPhase = 0;
 
@@ -262,10 +264,7 @@ function detectCustomAndBuiltinGesture(results) {
       return "METAL";
     }
 
-    // 3. Jempol ke Atas memicu efek Metal (diskotik); Jempol ke Bawah memicu hujan
-    if (topCategory === "Thumb_Up") {
-      return "METAL";
-    }
+    // 3. Jempol ke Bawah memicu hujan
     if (topCategory === "Thumb_Down") {
       return "THUMB_DOWN";
     }
@@ -287,7 +286,7 @@ function updateBadgeUI(effect) {
   const map = {
     NONE: { icon: ICONS.HAND, label: "Tunjukkan Gestur Tangan", active: false },
     HEART: { icon: ICONS.HEART, label: "Love: Buih-buih Hati", active: true },
-    METAL: { icon: ICONS.METAL, label: "Metal: Mode Diskotik", active: true },
+    METAL: { icon: ICONS.METAL, label: "Metal: Pesta Diskotik", active: true },
     THUMB_DOWN: { icon: ICONS.THUMB_DOWN, label: "Jempol Bawah: Hujan", active: true }
   };
   const info = map[effect] || map.NONE;
@@ -422,6 +421,70 @@ function spawnAndDrawRain(w, h) {
   ctx.stroke();
 }
 
+function spawnAndDrawFireworks(w, h) {
+  if (Math.random() < 0.075 && fireworks.length < 5) {
+    fireworks.push({
+      x: w * (0.2 + Math.random() * 0.6),
+      y: h,
+      targetY: h * (0.16 + Math.random() * 0.34),
+      speedY: 9 + Math.random() * 4,
+      hue: Math.floor(Math.random() * 360)
+    });
+  }
+
+  // Roket naik
+  for (let i = fireworks.length - 1; i >= 0; i--) {
+    const fw = fireworks[i];
+    fw.y -= fw.speedY;
+
+    ctx.beginPath();
+    ctx.arc(fw.x, fw.y, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = `hsl(${fw.hue}, 100%, 70%)`;
+    ctx.fill();
+
+    if (fw.y <= fw.targetY) {
+      // Meledak menjadi partikel (dibatasi total 160 agar tidak berat)
+      const count = 30;
+      for (let p = 0; p < count && fireParticles.length < 160; p++) {
+        const angle = (Math.PI * 2 * p) / count + Math.random() * 0.15;
+        const speed = 1.5 + Math.random() * 5.2;
+        fireParticles.push({
+          x: fw.x,
+          y: fw.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          alpha: 1,
+          hue: (fw.hue + Math.random() * 40) % 360
+        });
+      }
+      fireworks.splice(i, 1);
+    }
+  }
+
+  // Percikan ledakan
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  for (let i = fireParticles.length - 1; i >= 0; i--) {
+    const pt = fireParticles[i];
+    pt.x += pt.vx;
+    pt.y += pt.vy;
+    pt.vy += 0.08; // Gravitasi
+    pt.vx *= 0.98;
+    pt.alpha -= 0.022;
+
+    if (pt.alpha <= 0) {
+      fireParticles.splice(i, 1);
+      continue;
+    }
+
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = `hsla(${pt.hue}, 100%, 65%, ${pt.alpha})`;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 // 5. Loop Render Utama
 function renderLoop() {
   const w = canvas.width;
@@ -522,11 +585,17 @@ function renderLoop() {
     // Render layer efek sesuai gestur aktif
     if (activeEffect === "HEART") {
       spawnAndDrawHearts(w, h);
-    } else if (activeEffect === "METAL" && !imageSegmenter) {
-      ctx.save();
-      ctx.globalAlpha = 0.55;
-      drawDiscoBackground(w, h);
-      ctx.restore();
+    } else if (activeEffect === "METAL") {
+      // Tanpa segmenter, diskotik digambar sebagai overlay; dengan
+      // segmenter background diskotik sudah digambar di atas.
+      if (!imageSegmenter) {
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        drawDiscoBackground(w, h);
+        ctx.restore();
+      }
+      // Pesta: kembang api di atas lampu diskotik
+      spawnAndDrawFireworks(w, h);
     } else if (activeEffect === "THUMB_DOWN") {
       spawnAndDrawRain(w, h);
     }

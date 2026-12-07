@@ -4,7 +4,7 @@ Projek web interaktif berbasis **HTML5 Canvas + JavaScript + MediaPipe Tasks Vis
 
 ## Daftar Gestur & Efek
 1. **Tanda Love (`🫶` Dua Tangan atau `🫰` Finger Heart)** -> Memunculkan buih-buih hati melayang.
-2. **Tanda Metal (`🤘`) atau Jempol ke Atas (`👍`)** -> Mengubah latar belakang menjadi panggung diskotik dengan lampu sorot & bola disko.
+2. **Tanda Metal (`🤘`)** -> Pesta: latar belakang menjadi panggung diskotik dengan lampu sorot & bola disko, ditambah ledakan kembang api warna-warni.
 3. **Jempol ke Bawah (`👎`)** -> Memunculkan hujan deras, nuansa mendung, dan kilatan petir.
 
 ## Cara Menjalankan Projek
